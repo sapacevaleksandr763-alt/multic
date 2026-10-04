@@ -8,6 +8,7 @@ import os
 class PromotionConfig:
     """Configuration for Promotion Agent"""
 
+
     # API Keys
     youtube_api_key: str
     telegram_bot_token: str
@@ -17,6 +18,11 @@ class PromotionConfig:
     base_download_path: str = "C:\\Users\\Alex\\Downloads\\rutube-videos"
     found_videos_path: str = "C:\\Users\\Alex\\Downloads\\rutube-videos\\found"
     published_videos_path: str = "C:\\Users\\Alex\\Downloads\\rutube-videos\\Опубликовано"
+
+    # YouTube OAuth2
+    youtube_credentials_file: str = "~/.multic/credentials.json"
+    youtube_tokens_file: str = "~/.multic/tokens.json"
+    youtube_oauth_scopes: list = None
 
     # Configuration
     publish_interval_days: int = 3
@@ -32,6 +38,13 @@ class PromotionConfig:
     subtitle_language: str = "ru"
     max_video_duration_seconds: int = 120
 
+    # ===== SECURITY FLAGS (all disabled by default) =====
+    enable_networking: bool = False       # Allow network search (YouTube API)
+    enable_downloads: bool = False        # Allow video downloads
+    enable_publishing: bool = False       # Allow publishing to social platforms
+    enable_auto_schedule: bool = False    # Allow automatic scheduler
+    require_confirmation: bool = True     # Require user confirmation for actions
+
     def __post_init__(self):
         """Validate and set defaults"""
         if not self.youtube_api_key:
@@ -40,6 +53,13 @@ class PromotionConfig:
             raise ValueError("TELEGRAM_BOT_TOKEN required")
         if not self.claude_api_key:
             raise ValueError("CLAUDE_API_KEY required")
+
+        # Set default OAuth scopes
+        if self.youtube_oauth_scopes is None:
+            self.youtube_oauth_scopes = [
+                'https://www.googleapis.com/auth/youtube.readonly',
+                'https://www.googleapis.com/auth/youtube.upload'
+            ]
 
         # Set default search parameters
         if self.search_keywords is None:

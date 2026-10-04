@@ -2,8 +2,12 @@
 
 import logging
 import re
+from dotenv import load_dotenv
 from promotion_agent.config import PromotionConfig
 from promotion_agent.workflow import PromotionWorkflow
+
+# Load environment variables from .env file
+load_dotenv()
 
 logging.basicConfig(
     level=logging.INFO,
@@ -38,6 +42,7 @@ class PromotionCLI:
         print("  5️⃣  POSTS - Generate social posts (1 day later)")
         print("  6️⃣  REPUBLISH - Republish on demand")
         print("\nCOMMANDS:")
+        print("  /auth-youtube - Authorize YouTube channel (required for uploads)")
         print("  /discover - Find new videos")
         print("  /review - Generate review PDF/JSON")
         print("  /approve <index> - Approve video for publishing")
@@ -75,7 +80,10 @@ class PromotionCLI:
 
                 command, args = self.parse_command(user_input)
 
-                if command == "/discover":
+                if command == "/auth-youtube":
+                    self.cmd_auth_youtube()
+
+                elif command == "/discover":
                     self.cmd_discover()
 
                 elif command == "/review":
@@ -127,7 +135,7 @@ class PromotionCLI:
         self.current_videos = videos
 
         if videos:
-            print(f"\n📋 Found {len(videos)} videos")
+            print(f"\n[FOUND] {len(videos)} videos")
             for i, v in enumerate(videos[:5], 1):
                 print(f"  {i}. {v.title[:60]}")
             if len(videos) > 5:
@@ -167,6 +175,12 @@ class PromotionCLI:
 
     def cmd_download(self, args: str):
         """Execute /download command"""
+        # SECURITY CHECK: downloads must be enabled
+        if not self.config.enable_downloads:
+            print("⚠️  Downloads are disabled")
+            print("Enable with: config.enable_downloads = True")
+            return
+
         if not args:
             print("❌ Usage: /download <video_id> <url>")
             return
@@ -184,6 +198,12 @@ class PromotionCLI:
 
     def cmd_publish(self, args: str):
         """Execute /publish command"""
+        # SECURITY CHECK: publishing must be enabled
+        if not self.config.enable_publishing:
+            print("⚠️  Publishing is disabled")
+            print("Enable with: config.enable_publishing = True")
+            return
+
         if not args:
             print("❌ Usage: /publish <video_id>")
             return
@@ -195,7 +215,7 @@ class PromotionCLI:
             print(f"❌ Video not found: {video_id}")
             return
 
-        self.workflow.publish_to_all_platforms(video)
+        self.workflow.publish_to_all_platforms(video, confirmed=False)
 
     def cmd_posts(self, args: str):
         """Execute /posts command"""
@@ -214,6 +234,12 @@ class PromotionCLI:
 
     def cmd_republish(self, args: str):
         """Execute /republish command"""
+        # SECURITY CHECK: publishing must be enabled
+        if not self.config.enable_publishing:
+            print("⚠️  Publishing is disabled")
+            print("Enable with: config.enable_publishing = True")
+            return
+
         if not args:
             print("❌ Usage: /republish <video_id>")
             return
@@ -224,6 +250,32 @@ class PromotionCLI:
     def cmd_status(self):
         """Execute /status command"""
         self.workflow.print_status()
+
+    def cmd_auth_youtube(self):
+        """Execute /auth-youtube command"""
+        try:
+            from promotion_agent.oauth_handler import YouTubeOAuthHandler
+
+            handler = YouTubeOAuthHandler(self.config)
+            credentials = handler.get_or_create_credentials()
+
+            if credentials:
+                print("\n✅ Авторизация YouTube успешна!")
+                print("💡 Теперь вы можете использовать /publish для загрузки видео")
+
+                # Update workflow with OAuth credentials
+                self.workflow.update_youtube_with_oauth(credentials)
+                logger.info("YouTube OAuth credentials obtained and applied")
+            else:
+                print("\n❌ Авторизация YouTube не удалась")
+                logger.error("Failed to obtain YouTube OAuth credentials")
+
+        except ImportError:
+            print("❌ OAuth library not available")
+            logger.error("google-auth-oauthlib not installed")
+        except Exception as e:
+            print(f"❌ Ошибка авторизации: {e}")
+            logger.error(f"Error in YouTube authorization: {e}")
 
 
 def main():

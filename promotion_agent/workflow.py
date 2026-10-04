@@ -107,6 +107,16 @@ class PromotionWorkflow:
         Search for Slavic-Aryan videos
         Runs automatically Wed/Sat
         """
+        # SECURITY CHECK: networking must be enabled
+        if not self.config.enable_networking:
+            logger.warning("Network search disabled - skipping discovery")
+            print(f"\n{'='*70}")
+            print(f"[DISABLED] VIDEO DISCOVERY")
+            print(f"{'='*70}")
+            print("⚠️  Network search is disabled in configuration")
+            print("Enable with: config.enable_networking = True")
+            return []
+
         logger.info("Starting video discovery phase...")
         print(f"\n{'='*70}")
         print(f"[PHASE 1] VIDEO DISCOVERY")
@@ -214,6 +224,16 @@ class PromotionWorkflow:
         Extract metadata
         Prepare for publishing
         """
+        # SECURITY CHECK: downloads must be enabled
+        if not self.config.enable_downloads:
+            logger.warning("Downloads disabled - skipping download")
+            print(f"\n{'='*70}")
+            print(f"[DISABLED] VIDEO DOWNLOAD")
+            print(f"{'='*70}")
+            print("⚠️  Video downloads are disabled in configuration")
+            print("Enable with: config.enable_downloads = True")
+            return None
+
         logger.info(f"Downloading video: {video_url}")
         print(f"\n{'='*70}")
         print(f"⬇️  PHASE 3: DOWNLOAD & PROCESSING")
@@ -252,11 +272,44 @@ class PromotionWorkflow:
     # PHASE 4: PUBLISHING
     # ============================================================
 
-    def publish_to_all_platforms(self, video: PublishedVideo) -> Dict[str, bool]:
+    def publish_to_all_platforms(self, video: PublishedVideo, confirmed: bool = False) -> Dict[str, bool]:
         """
         Publish approved video to 7 platforms
         Respects 3-day interval between publishes
+
+        Args:
+            video: Video to publish
+            confirmed: Whether user has confirmed (for testing)
         """
+        # SECURITY CHECK: publishing must be enabled
+        if not self.config.enable_publishing:
+            logger.warning("Publishing disabled - skipping publication")
+            print(f"\n{'='*70}")
+            print(f"[DISABLED] MULTI-PLATFORM PUBLISHING")
+            print(f"{'='*70}")
+            print("⚠️  Publishing is disabled in configuration")
+            print("Enable with: config.enable_publishing = True")
+            return {}
+
+        # SECURITY CHECK: require confirmation before publishing
+        if not confirmed and self.config.require_confirmation:
+            print(f"\n{'='*70}")
+            print(f"⚠️  PUBLICATION CONFIRMATION REQUIRED")
+            print(f"{'='*70}")
+            print(f"\n📹 Material: {video.title}")
+            print(f"🆔 Video ID: {video.video_id}")
+            print(f"\n🌐 Platforms: YouTube, Telegram, VK, Instagram, TikTok, OK.ru")
+            print(f"\n⚠️  This action will publish to all platforms!")
+            print(f"\nType 'yes' to confirm or anything else to cancel: ", end="")
+
+            response = input().strip().lower()
+            if response != "yes":
+                logger.info(f"Publishing cancelled by user for {video.video_id}")
+                print("❌ Publishing cancelled")
+                return {}
+
+            logger.info(f"Publishing confirmed by user for {video.video_id}")
+
         logger.info(f"Publishing video to all platforms: {video.video_id}")
         print(f"\n{'='*70}")
         print(f"🚀 PHASE 4: MULTI-PLATFORM PUBLISHING")
@@ -528,6 +581,11 @@ class PromotionWorkflow:
 
     def _execute_discovery_task(self) -> None:
         """Execute discovery task (called by scheduler)"""
+        # SECURITY CHECK: auto-schedule must be enabled
+        if not self.config.enable_auto_schedule:
+            logger.warning("Auto-schedule disabled - discovery task skipped")
+            return
+
         logger.info("Starting scheduled discovery task...")
         print(f"\n{'='*70}")
         print(f"🔍 SCHEDULED DISCOVERY TASK")
@@ -554,6 +612,11 @@ class PromotionWorkflow:
 
     def _execute_weekly_report_task(self) -> None:
         """Execute weekly report task (called by scheduler)"""
+        # SECURITY CHECK: auto-schedule must be enabled
+        if not self.config.enable_auto_schedule:
+            logger.warning("Auto-schedule disabled - report task skipped")
+            return
+
         logger.info("Starting scheduled weekly report task...")
         print(f"\n{'='*70}")
         print(f"📊 SCHEDULED WEEKLY REPORT")
