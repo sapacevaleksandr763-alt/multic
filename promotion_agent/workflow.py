@@ -18,6 +18,10 @@ from promotion_agent.publishers_telegram import TelegramPublisher
 from promotion_agent.types import PendingReview, PublishedVideo, VideoStatus, SocialPost
 from promotion_agent.config import PromotionConfig
 from promotion_agent.agent_reach_monitor import AgentReachMonitor
+from promotion_agent.scheduler import WorkflowScheduler
+from promotion_agent.rights_checker import RightsChecker
+from promotion_agent.analytics import AnalyticsCollector
+from promotion_agent.reporter import DiscoveryReporter, WeeklyReporter
 
 logger = logging.getLogger(__name__)
 
@@ -48,28 +52,51 @@ class PromotionWorkflow:
         # Initialize Agent-Reach monitor for trend detection & competitor analysis
         self.reach_monitor = AgentReachMonitor(config)
 
+        # Initialize scheduler for automatic tasks
+        self.scheduler = WorkflowScheduler(state_dir=config.base_download_path)
+
+        # Initialize rights checker for material validation
+        self.rights_checker = RightsChecker()
+
+        # Initialize analytics
+        self.analytics = AnalyticsCollector()
+
+        # Initialize reporters
+        self.discovery_reporter = DiscoveryReporter(config.found_videos_path)
+        self.weekly_reporter = WeeklyReporter(config.found_videos_path)
+
         # Initialize publishers
         self.publishers = PublisherRegistry()
         self._setup_publishers()
 
-        logger.info("PromotionWorkflow initialized with Agent-Reach monitoring")
+        logger.info("PromotionWorkflow initialized with Scheduler, RightsChecker, Analytics")
 
     def _setup_publishers(self):
         """Setup all platform publishers"""
         try:
-            # YouTube
-            youtube_pub = YouTubePublisher(self.config.youtube_api_key)
+            # YouTube: initialize with API key (will be upgraded to OAuth if available)
+            youtube_pub = YouTubePublisher(api_key=self.config.youtube_api_key, config=self.config)
             self.publishers.register(youtube_pub)
 
             # Telegram
             telegram_pub = TelegramPublisher(self.config.telegram_bot_token)
             self.publishers.register(telegram_pub)
 
-            # Placeholder for other publishers
-            logger.info("Publishers initialized: YouTube, Telegram")
+            logger.info("Publishers initialized: YouTube (API Key), Telegram")
 
         except Exception as e:
             logger.error(f"Error setting up publishers: {e}")
+
+    def update_youtube_with_oauth(self, oauth_credentials):
+        """Update YouTube Publisher with OAuth credentials after authorization"""
+        try:
+            youtube_pub = self.publishers.get_publisher('youtube')
+            if youtube_pub:
+                youtube_pub.oauth_credentials = oauth_credentials
+                youtube_pub._authenticate()
+                logger.info("YouTube Publisher upgraded to OAuth authentication")
+        except Exception as e:
+            logger.error(f"Error updating YouTube with OAuth: {e}")
 
     # ============================================================
     # PHASE 1: DISCOVERY (Wednesday & Saturday)
@@ -82,7 +109,7 @@ class PromotionWorkflow:
         """
         logger.info("Starting video discovery phase...")
         print(f"\n{'='*70}")
-        print(f"🔍 PHASE 1: VIDEO DISCOVERY")
+        print(f"[PHASE 1] VIDEO DISCOVERY")
         print(f"{'='*70}")
 
         # Find videos from all platforms
@@ -94,14 +121,14 @@ class PromotionWorkflow:
             self.config.max_video_duration_seconds
         )
 
-        # Filter by date (last 30 days)
-        found_videos = self.finder.filter_by_date(found_videos, days_back=30)
+        # Filter by date (last 365 days for wider search)
+        found_videos = self.finder.filter_by_date(found_videos, days_back=365)
 
         if not found_videos:
-            print("❌ No videos found matching criteria")
+            print("[FAIL] No videos found matching criteria")
             return []
 
-        print(f"✅ Found {len(found_videos)} videos")
+        print(f"[OK] Found {len(found_videos)} videos")
 
         # Convert to PendingReview objects
         pending_videos = []
@@ -239,7 +266,8 @@ class PromotionWorkflow:
         platforms_ready = []
         platforms_waiting = []
 
-        for platform in ['youtube', 'telegram', 'tiktok', 'instagram', 'rutube', 'vk', 'okru']:
+        # Note: RuTube API access not available - use manual publishing (see publish_rutube_manual)
+        for platform in ['youtube', 'telegram', 'tiktok', 'instagram', 'vk', 'okru']:
             if video.can_publish_to_platform(platform, days_interval=3):
                 platforms_ready.append(platform)
             else:
@@ -355,6 +383,209 @@ class PromotionWorkflow:
 
     # ============================================================
     # UTILITIES
+    # ============================================================
+
+    def prepare_rutube_manual(self, video: PublishedVideo) -> Dict:
+        """
+        Prepare video and content for manual RuTube publishing.
+
+        RuTube API access is not available.
+        User must upload video manually via RuTube Studio.
+
+        Returns dict with file paths and publishing content ready for upload.
+        """
+        logger.info(f"Preparing {video.video_id} for manual RuTube publishing...")
+
+        # Generate social post with RuTube specific content
+        post = SocialPost(
+            video_id=video.video_id,
+            platform='rutube',
+            title=video.title,
+            description=video.description,
+            variant_id='manual_rutube_v1'
+        )
+
+        result = {
+            'video_id': video.video_id,
+            'title': video.title,
+            'description': video.description,
+            'video_file': video.file_path,
+            'rutube_post': {
+                'title': post.title[:100],  # RuTube max title
+                'description': post.description[:500],  # RuTube max description
+                'hashtags': ['#рутуб', '#видео', '#русское'],
+                'cta': 'Смотрите на RuTube!'
+            },
+            'status': 'READY_FOR_MANUAL_UPLOAD',
+            'instructions': (
+                'RuTube API доступ недоступен. Загрузите видео вручную:\n'
+                '1. Откройте https://rutube.ru/studio/\n'
+                f'2. Загрузите файл: {video.file_path}\n'
+                f'3. Заголовок: {post.title[:100]}\n'
+                f'4. Описание: {post.description[:500]}\n'
+                '5. Хэштеги: #рутуб #видео #русское\n'
+                '6. Нажмите "Опубликовать"'
+            )
+        }
+
+        # Log for tracking
+        self.database.log_search(
+            videos_found=1,
+            top_videos_sent=0,
+            status='rutube_manual_prepared',
+            error_message=f'Video {video.video_id} prepared for manual RuTube upload'
+        )
+
+        print(f"\n{'='*70}")
+        print(f"🎬 RuTube Manual Publishing")
+        print(f"{'='*70}")
+        print(f"Видео готово для ручной загрузки в RuTube:")
+        print(f"\n📁 Файл видео: {video.file_path}")
+        print(f"\n📝 Данные для публикации:")
+        print(f"   Заголовок: {post.title[:100]}")
+        print(f"   Описание: {post.description[:500]}")
+        print(f"   Хэштеги: #рутуб #видео #русское")
+        print(f"\n🔗 Загрузите в: https://rutube.ru/studio/")
+        print(f"{'='*70}\n")
+
+        return result
+
+    # ============================================================
+    # SCHEDULED TASKS & AUTOMATION
+    # ============================================================
+
+    def setup_recurring_schedule(self) -> None:
+        """
+        Setup recurring scheduled tasks:
+        - Tuesday 10:00 MSK: Video discovery
+        - Friday 10:00 MSK: Video discovery
+        - Saturday 10:00 MSK: Weekly report
+        """
+        logger.info("Setting up recurring schedule (Europe/Moscow timezone)...")
+
+        # Tuesday discovery
+        self.scheduler.add_weekly_task(
+            job_id="discovery_tuesday",
+            task_name="Tuesday Video Discovery",
+            callback=self._execute_discovery_task,
+            day_of_week="tue",
+            hour=10,
+            minute=0,
+            description="Weekly video discovery on Tuesday"
+        )
+
+        # Friday discovery
+        self.scheduler.add_weekly_task(
+            job_id="discovery_friday",
+            task_name="Friday Video Discovery",
+            callback=self._execute_discovery_task,
+            day_of_week="fri",
+            hour=10,
+            minute=0,
+            description="Weekly video discovery on Friday"
+        )
+
+        # Saturday report
+        self.scheduler.add_weekly_task(
+            job_id="report_saturday",
+            task_name="Saturday Weekly Report",
+            callback=self._execute_weekly_report_task,
+            day_of_week="sat",
+            hour=10,
+            minute=0,
+            description="Generate weekly performance report"
+        )
+
+        print(f"\n{'='*70}")
+        print(f"📅 SCHEDULED TASKS CONFIGURED")
+        print(f"{'='*70}")
+        print(f"✅ Tuesday 10:00 MSK - Video Discovery")
+        print(f"✅ Friday 10:00 MSK - Video Discovery")
+        print(f"✅ Saturday 10:00 MSK - Weekly Report")
+        print(f"{'='*70}\n")
+
+    def start_scheduler(self) -> None:
+        """Start the background scheduler"""
+        if not self.scheduler.scheduler.running:
+            self.scheduler.start()
+            logger.info("Scheduler started - recurring tasks are active")
+            print("\n🚀 Scheduler started - recurring tasks are ACTIVE")
+        else:
+            logger.warning("Scheduler already running")
+
+    def stop_scheduler(self) -> None:
+        """Stop the background scheduler"""
+        if self.scheduler.scheduler.running:
+            self.scheduler.stop()
+            logger.info("Scheduler stopped")
+            print("\n⏹️  Scheduler stopped")
+        else:
+            logger.warning("Scheduler not running")
+
+    def get_scheduler_status(self) -> Dict:
+        """Get current scheduler status"""
+        return self.scheduler.get_status()
+
+    def _execute_discovery_task(self) -> None:
+        """Execute discovery task (called by scheduler)"""
+        logger.info("Starting scheduled discovery task...")
+        print(f"\n{'='*70}")
+        print(f"🔍 SCHEDULED DISCOVERY TASK")
+        print(f"{datetime.now()}")
+        print(f"{'='*70}")
+
+        try:
+            # Run discovery
+            videos = self.discover_videos()
+
+            if videos:
+                logger.info(f"Discovery found {len(videos)} videos")
+                # Generate review for manual approval
+                self.generate_review(videos)
+                print(f"\n✅ Discovery complete: {len(videos)} videos found")
+                print(f"📧 Awaiting manual review...")
+            else:
+                logger.info("No videos found in this discovery cycle")
+                print("⚠️  No videos found")
+
+        except Exception as e:
+            logger.error(f"Discovery task failed: {e}", exc_info=True)
+            print(f"\n❌ Discovery failed: {e}")
+
+    def _execute_weekly_report_task(self) -> None:
+        """Execute weekly report task (called by scheduler)"""
+        logger.info("Starting scheduled weekly report task...")
+        print(f"\n{'='*70}")
+        print(f"📊 SCHEDULED WEEKLY REPORT")
+        print(f"{datetime.now()}")
+        print(f"{'='*70}")
+
+        try:
+            # Generate weekly report
+            all_videos = self.db.get_all_videos()
+            published_videos = [v for v in all_videos if v.status == VideoStatus.PUBLISHED]
+
+            if published_videos:
+                # Collect metrics and generate report
+                report = self.weekly_reporter.generate_weekly_report(published_videos)
+                logger.info(f"Weekly report generated: {len(published_videos)} published videos")
+                print(f"\n✅ Report generated: {len(published_videos)} videos published this week")
+
+                # Save report
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                report_path = Path(self.config.found_videos_path) / f"weekly_report_{timestamp}.json"
+                report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')
+                print(f"📄 Report saved: {report_path}")
+            else:
+                logger.info("No published videos this week")
+                print("⚠️  No published videos to report")
+
+        except Exception as e:
+            logger.error(f"Weekly report task failed: {e}", exc_info=True)
+            print(f"\n❌ Report generation failed: {e}")
+
+    # ============================================================
+    # STATUS & MONITORING
     # ============================================================
 
     def get_workflow_status(self) -> Dict:
